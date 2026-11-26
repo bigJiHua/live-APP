@@ -106,4 +106,4 @@ RELEASE_KEY_PASSWORD=
 
 ## 版本
 
-versionName `2.1.0` / versionCode `20100`。
+versionName `2.1.01` / versionCode `20101`（2026-11-26 发布）。

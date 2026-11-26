@@ -405,7 +405,7 @@ private fun BankRow(
             if (showFlowStats) {
                 Column(horizontalAlignment = Alignment.End) {
                     if (idle) {
-                        FText("近6个月无动账", 14f, FontWeight.Medium, colors.danger)
+                        FText("近6个月无动账", 14f, FontWeight.Medium, colors.textSecondary)
                     } else {
                         FText("消费 $expense 笔", 14f, color = colors.textSecondary)
                         FText("收入 $income 笔", 14f, color = colors.textSecondary)

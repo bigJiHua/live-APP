@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -533,7 +535,12 @@ private fun DayColumn(
                 FText("-", 14f, FontWeight.Normal, colors.textTertiary)
             }
         } else {
-            Column(Modifier.fillMaxWidth()) {
+            // 固定高度（半屏，对齐 web `.col-items` max-height 50vh）+ 上下滚动
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp / 2).dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
                 items.forEach { item ->
                     item.data?.let { row ->
                         DayColumnItem(row, cards, banks, Modifier.padding(bottom = 5.dp)) {

@@ -361,14 +361,14 @@ fun DiaryListScreen(nav: NavHostController) {
             ) { VanIcon(name = "back-top", size = 20.sp, color = colors.primary) }
         }
 
-        // 发布浮钮：web `.add-diary-btn{fixed; left:50%; bottom:80px}` —— 80dp 同样自己从屏幕底算
-        // （岛 `bottom:20dp` + 高 ≈58dp ⇒ 顶边就在 78dp 附近，所以 80dp 正好「浮在底部 Bar 上面一点点」）。
+        // 发布浮钮：web `.add-diary-btn{fixed; left:50%; bottom:80px}`。
+        // 新版 Liquid Glass 底部 Tab 比旧岛更高，80dp 会与 Tab 贴住，这里再抬 10dp。
         val fabAlpha by animateFloatAsState(if (fabHidden) 0f else 1f, tween(300), label = "fabAlpha")
         val fabOffset by animateFloatAsState(if (fabHidden) 100f else 0f, tween(300), label = "fabOffset")
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp)
+                .padding(bottom = 90.dp)
                 .offset(y = fabOffset.dp)
                 .alpha(fabAlpha)
                 .size(50.dp)

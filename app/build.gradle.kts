@@ -12,6 +12,9 @@ plugins {
 val siteProps = Properties().apply {
     val f = rootProject.file("gradle.properties")
     if (f.exists()) f.reader(Charsets.UTF_8).use { load(it) }
+    // 本机敏感值（签名口令等）放 keystore.properties：已在本仓库 .gitignore 中，不入库、不入分包
+    val local = rootProject.file("keystore.properties")
+    if (local.exists()) local.reader(Charsets.UTF_8).use { load(it) }
 }
 fun site(key: String, fallback: String): String {
     // 1) 优先读 APP/gradle.properties（见上方 siteProps 加载）
@@ -64,9 +67,10 @@ android {
         targetSdk = 34
         // 版本号转正：对齐生产 H5 套壳 App（webview-APP/manifest.json）versionName 2.1.0。
         // 其 versionCode 20260805020100 为 14 位时间戳，超过 Android 32 位上限
-        // （2,147,483,647）会编译失败，故用语义化编码 2.1.0 → 20100。
-        versionCode = 20100
-        versionName = "2.1.0"
+        // （2,147,483,647）会编译失败，故用语义化编码。
+        // 2026-11-26：发布版 +0.01 → 2.1.01 / 20101。
+        versionCode = 20101
+        versionName = "2.1.01"
         buildConfigField("String", "SITE_BRAND_NAME", "\"${site("SITE_BRAND_NAME", "Gold 财管")}\"")
         buildConfigField("String", "SITE_POWERED_BY", "\"${site("SITE_POWERED_BY", "BigJiHua")}\"")
         buildConfigField("String", "SITE_COPYRIGHT_START", "\"${site("SITE_COPYRIGHT_START", "2026")}\"")

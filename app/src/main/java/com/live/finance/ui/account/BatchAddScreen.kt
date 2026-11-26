@@ -64,6 +64,7 @@ import com.live.finance.ui.common.AppButton
 import com.live.finance.ui.common.AppButtonSize
 import com.live.finance.ui.common.AppButtonType
 import com.live.finance.ui.common.Money
+import com.live.finance.ui.common.MoneyColor
 import com.live.finance.ui.common.ScreenScaffold
 import com.live.finance.ui.common.rememberBankIconRequest
 import com.live.finance.ui.flow.FText
@@ -81,6 +82,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.util.Locale
 
 /**
  * 批量登记：左支出 / 右收入，一屏多笔，提交时按现有 `/account/debit|credit` 逐笔提交。
@@ -95,6 +97,9 @@ import java.time.LocalDate
 
 private val BatchBankIconCredit = Color(0xFFEE0A24)
 private val BatchBankIconDebit = Color(0xFF1989FA)
+
+/** 弹窗内已追加金额上限（对齐 web `MAX_DRAFT_ITEMS`）。 */
+private const val MAX_DRAFT_AMOUNTS = 5
 
 private sealed interface BatchAccount {
     data object Cash : BatchAccount
@@ -166,6 +171,10 @@ fun BatchAddScreen(nav: NavHostController) {
     var accountSearchKey by remember { mutableStateOf("") }
     var showKeyboard by remember { mutableStateOf(false) }
     var showBackConfirm by remember { mutableStateOf(false) }
+    /** 当前弹窗内已经加好的金额（统一分类/账户，1、2、3 序号展示） */
+    val draftAmounts = remember { mutableStateListOf<String>() }
+    /** 正在编辑的追加笔下标（-1 = 未编辑，新输入按追加处理） */
+    var editingDraftIndex by remember { mutableStateOf(-1) }
 
     LaunchedEffect(Unit) {
         coroutineScope {
@@ -195,6 +204,8 @@ fun BatchAddScreen(nav: NavHostController) {
         editorError = null
         accountCardTab = "debit"
         accountSearchKey = ""
+        draftAmounts.clear()
+        editingDraftIndex = -1
         showEditor = true
     }
 
@@ -209,6 +220,8 @@ fun BatchAddScreen(nav: NavHostController) {
         val card = (row.account as? BatchAccount.Real)?.card
         accountCardTab = if (card?.cardType == "credit") "credit" else "debit"
         accountSearchKey = ""
+        draftAmounts.clear()
+        editingDraftIndex = -1
         showEditor = true
     }
 
@@ -220,6 +233,8 @@ fun BatchAddScreen(nav: NavHostController) {
         editorError = null
         editorDraft = null
         editorTarget = null
+        draftAmounts.clear()
+        editingDraftIndex = -1
     }
 
     fun saveEditor() {
@@ -236,24 +251,85 @@ fun BatchAddScreen(nav: NavHostController) {
             editorStep = 2
             return
         }
-        if (amountValue(draft.amount) == null) {
-            editorError = "请输入金额"
-            return
-        }
         val target = editorTarget
         if (target == null) {
-            val row = BatchRowState(draft.id, draft.amount, cat, acc)
+            // 编辑中的追加笔先原地回写，避免「完成」后该笔丢失或重复
+            val editIdx = editingDraftIndex
+            if (editIdx in draftAmounts.indices && amountValue(draft.amount) != null) {
+                draftAmounts[editIdx] = draft.amount
+                draft.amount = ""
+            }
+            editingDraftIndex = -1
+            // 新增：本次弹窗内同分类/账户的多笔金额一次性落行
+            val amounts = buildList {
+                addAll(draftAmounts)
+                if (amountValue(draft.amount) != null) add(draft.amount)
+            }
+            if (amounts.isEmpty()) {
+                editorError = "请输入金额"
+                return
+            }
+            amounts.forEach { amt ->
+                val row = BatchRowState(newId(), amt, cat, acc)
+                if (editorIsIncome) incomeRows.add(row) else expenseRows.add(row)
+            }
             if (editorIsIncome) {
-                incomeRows.add(row)
                 scope.launch { incomeListState.animateScrollToItem(incomeRows.lastIndex) }
             } else {
-                expenseRows.add(row)
                 scope.launch { expenseListState.animateScrollToItem(expenseRows.lastIndex) }
             }
         } else {
+            if (amountValue(draft.amount) == null) {
+                editorError = "请输入金额"
+                return
+            }
             target.copyFrom(draft)
         }
         closeEditor()
+    }
+
+    /** 金额节点「+」：把当前金额加入序号列表，清空输入继续录下一笔（不关闭弹窗） */
+    fun addAnotherAmount() {
+        val draft = editorDraft ?: return
+        if (amountValue(draft.amount) == null) return
+        val editIdx = editingDraftIndex
+        if (editIdx in draftAmounts.indices) {
+            // 编辑中：原地回写，不新增、不影响其它笔
+            draftAmounts[editIdx] = draft.amount
+            editingDraftIndex = -1
+        } else {
+            if (draftAmounts.size >= MAX_DRAFT_AMOUNTS) return
+            draftAmounts.add(draft.amount)
+        }
+        draft.amount = ""
+        draft.error = false
+        editorError = null
+        showKeyboard = true
+    }
+
+    /** 已追加列表右侧「编辑」：切换前先保住输入框里未提交的金额，再进入该笔编辑。 */
+    fun editDraftAmount(index: Int) {
+        val amt = draftAmounts.getOrNull(index) ?: return
+        val pending = editorDraft?.amount?.takeIf { amountValue(it) != null }
+        if (pending != null) {
+            val editIdx = editingDraftIndex
+            if (editIdx in draftAmounts.indices) {
+                // 正在编辑某笔：新值原地回写，避免切走即丢失
+                draftAmounts[editIdx] = pending
+            } else if (draftAmounts.size < MAX_DRAFT_AMOUNTS) {
+                // 新输的一笔还没追加：先按追加落进列表，避免被覆盖
+                draftAmounts.add(pending)
+            } else {
+                // 已满且无处存放：不切换，避免输入被静默丢弃
+                toast.show("已达 $MAX_DRAFT_AMOUNTS 笔上限", VanToastType.Fail)
+                return
+            }
+        }
+        editingDraftIndex = index
+        editorDraft?.amount = draftAmounts.getOrElse(index) { amt }
+        editorDraft?.error = false
+        editorError = null
+        showKeyboard = true
     }
 
     // 金额节点自动唤起项目 custom 数字键盘（与快速登记一致）；离开节点/关闭弹窗时收起。
@@ -342,6 +418,11 @@ fun BatchAddScreen(nav: NavHostController) {
     val submittedCount = expenseRows.count { it.submitted } + incomeRows.count { it.submitted }
     val allDone = !submitting && submittedCount > 0 && pendingCount == 0
 
+    // 顶部余值（对齐 web BatchAdd.vue）：收入合计 − 支出合计，负数带 "-"，0 视为收入色。
+    val balanceValue = incomeRows.sumOf { amountValue(it.amount) ?: 0.0 } -
+        expenseRows.sumOf { amountValue(it.amount) ?: 0.0 }
+    val balanceText = String.format(Locale.US, "%.2f", balanceValue)
+
     // 有未提交数据时，系统返回/顶栏返回先二次确认；添加弹窗打开时让弹窗自己处理返回。
     // 提交进行中不允许返回：页面级提交协程随页面销毁取消，会丢失在途提交结果。
     BackHandler(enabled = !showEditor && !showBackConfirm && !submitting && pendingRows.isNotEmpty()) {
@@ -367,10 +448,10 @@ fun BatchAddScreen(nav: NavHostController) {
                 }
                 Spacer(Modifier.weight(1f))
                 FText(
-                    "支出 ${expenseRows.size} · 收入 ${incomeRows.size}",
-                    11f,
-                    FontWeight.Normal,
-                    colors.textTertiary,
+                    "余值 ¥$balanceText",
+                    12f,
+                    FontWeight.SemiBold,
+                    if (balanceValue < 0) MoneyColor.expense else MoneyColor.income,
                 )
             }
 
@@ -503,9 +584,14 @@ fun BatchAddScreen(nav: NavHostController) {
                             amount = draft.amount,
                             categoryName = draft.category?.name,
                             accountLabel = batchAccountLabel(draft.account, banks),
+                            addedAmounts = draftAmounts,
+                            editingIndex = editingDraftIndex,
+                            showAddMore = editorTarget == null,
                             error = editorError,
                             keyboardOpen = showKeyboard,
-                            canFinish = amountValue(draft.amount) != null,
+                            canFinish = amountValue(draft.amount) != null || draftAmounts.isNotEmpty(),
+                            onAddMore = { addAnotherAmount() },
+                            onEditAmount = { editDraftAmount(it) },
                             onOpenKeyboard = { showKeyboard = true },
                             onFinish = { saveEditor() },
                             modifier = Modifier.weight(1f),
@@ -1137,20 +1223,88 @@ private fun AmountStepContent(
     amount: String,
     categoryName: String?,
     accountLabel: String?,
+    addedAmounts: List<String>,
+    editingIndex: Int,
+    showAddMore: Boolean,
     error: String?,
     keyboardOpen: Boolean,
     canFinish: Boolean,
+    onAddMore: () -> Unit,
+    onEditAmount: (Int) -> Unit,
     onOpenKeyboard: () -> Unit,
     onFinish: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalAppColors.current
+    val amountOk = amountValue(amount) != null
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         BasicText(
             "${categoryName ?: "未选分类"} · ${accountLabel ?: "未选账户"}",
             style = TextStyle(color = colors.textSecondary, fontSize = scaledSp(12f)),
             modifier = Modifier.padding(top = 8.dp),
         )
+        if (addedAmounts.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                addedAmounts.forEachIndexed { idx, amt ->
+                    val editing = idx == editingIndex
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(colors.bgCard, RoundedCornerShape(8.dp))
+                            .border(
+                                1.dp,
+                                if (editing) colors.primary else colors.border,
+                                RoundedCornerShape(8.dp),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(20.dp).background(colors.primary.copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                "${idx + 1}",
+                                style = TextStyle(
+                                    color = colors.primary,
+                                    fontSize = scaledSp(11f),
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        BasicText(
+                            "¥ $amt",
+                            style = TextStyle(
+                                color = colors.textPrimary,
+                                fontSize = scaledSp(14f),
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (editing) {
+                            BasicText(
+                                "编辑中",
+                                style = TextStyle(color = colors.primary, fontSize = scaledSp(11f)),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Box(
+                            Modifier.size(24.dp).clickable {
+                                if (editing) onAddMore() else onEditAmount(idx)
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (editing) {
+                                VanIcon("success", size = 15.sp, color = colors.success)
+                            } else {
+                                VanIcon("edit", size = 14.sp, color = colors.textTertiary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         BasicText(
             "金额（人民币）",
@@ -1183,6 +1337,46 @@ private fun AmountStepContent(
                 overflow = TextOverflow.Ellipsis,
             )
             VanIcon("arrow-down", size = 12.sp, color = colors.textTertiary)
+        }
+        if (showAddMore) {
+            val editing = editingIndex in addedAmounts.indices
+            val full = !editing && addedAmounts.size >= MAX_DRAFT_AMOUNTS
+            val addEnabled = amountOk && !full
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Row(
+                    Modifier
+                        .height(42.dp)
+                        .background(colors.primary.copy(alpha = 0.12f), RoundedCornerShape(21.dp))
+                        .border(
+                            1.dp,
+                            colors.primary.copy(alpha = 0.45f),
+                            RoundedCornerShape(21.dp),
+                        )
+                        .clickable(enabled = addEnabled, onClick = onAddMore)
+                        .padding(horizontal = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    VanIcon(
+                        if (editing) "success" else "plus",
+                        size = 15.sp,
+                        color = if (addEnabled) colors.primary else colors.primary.copy(alpha = 0.4f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    BasicText(
+                        when {
+                            editing -> "保存第 ${editingIndex + 1} 笔"
+                            full -> "已达 $MAX_DRAFT_AMOUNTS 笔上限"
+                            else -> "确认添加第 ${addedAmounts.size + 1} 笔"
+                        },
+                        style = TextStyle(
+                            color = if (addEnabled) colors.primary else colors.primary.copy(alpha = 0.4f),
+                            fontSize = scaledSp(14f),
+                        ),
+                    )
+                }
+            }
         }
         if (!keyboardOpen) {
             val msg = error ?: if (!canFinish) "请输入金额" else null

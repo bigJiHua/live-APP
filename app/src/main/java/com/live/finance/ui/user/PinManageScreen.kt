@@ -171,6 +171,10 @@ fun PinManageScreen(nav: NavHostController) {
         onOverlay = { closeDialog() },
         onCancel = { closeDialog() },
         onConfirm = { confirmDisable() },
+        // 安全键盘总高 ≈296dp（工具栏 40 + 4×54 键区 + 3×8 gap + 4/12 padding），
+        // 居中卡片底部按钮会被贴底键盘盖住；lift 取一半对齐 web 修复值 160px
+        // （PinManage.vue :style top calc(50% - 160px)；口径同 AppSettings/Login 的 160dp）
+        lift = if (showDisableKeyboard) 160.dp else 0.dp,
         bottomOverlay = if (showDisableKeyboard) {
             {
                 // 键盘遮罩：透明（无压暗，对齐 web PinManage.vue 的 .keyboard-overlay 交互诉求），
